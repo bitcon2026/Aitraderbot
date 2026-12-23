@@ -8,6 +8,7 @@ from pathlib import Path
 from statistics import mean, pstdev
 from time import time
 
+import learner
 from market import ACTIVE, SERIES, spread, timestamp
 
 UNIT = 10_000  # integer centicents per dollar
@@ -93,7 +94,7 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA + learner.SCHEMA)
             now = int(time())
             day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
             db.execute("INSERT OR IGNORE INTO account(id,cash,peak,day,day_open,started)"
@@ -152,9 +153,10 @@ class Trader:
         self.history = {ticker: history for ticker, history in self.history.items()
                         if now - history[0] <= 120}
         blocked, stale = self.risk(db, now)
-        if not blocked and not stale:
+        if candidates and not blocked and not stale:
+            model = learner.load(db)
             for candidate in candidates:
-                self.enter(db, *candidate, self.store.equity(db), now)
+                self.enter(db, *candidate, self.store.equity(db), now, model)
             self.risk(db, now)
         cash = db.execute("SELECT cash FROM account").fetchone()["cash"]
         db.execute("UPDATE account SET heartbeat=?", (now,))
@@ -216,7 +218,7 @@ class Trader:
                        (peak, day, day_open, int(halted), int(day_halt)))
         return halted or day_halt, stale
 
-    def enter(self, db, asset, ticker, book, multiplier, side, reason, equity, now):
+    def enter(self, db, asset, ticker, book, multiplier, side, reason, equity, now, model=None):
         cash = db.execute("SELECT cash FROM account").fetchone()["cash"]
         if db.execute("SELECT 1 FROM positions WHERE asset=?", (asset,)).fetchone():
             return
@@ -224,7 +226,9 @@ class Trader:
             return
         if db.execute("SELECT 1 FROM trades WHERE ticker=? AND action='Buy'", (ticker,)).fetchone():
             return
-        budget = min(int(equity * RISK), cash)
+        setup = learner.setup_key(asset, ticker, side, reason, float(spread(book)))
+        reduced = model is not None and learner.reduced_size(db, model, setup)
+        budget = min(int(equity * RISK * (.5 if reduced else 1)), cash)
         asks = book.asks(side)
         if not asks or not Decimal(".12") <= asks[0][0] <= Decimal(".80"):
             return
@@ -241,7 +245,11 @@ class Trader:
                 db.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            (asset, ticker, side, filled, cost, price, price, mark, now,
                             filled // 2, 0, now))
-                self.trade(db, now, asset, ticker, side, "Buy", filled, price, cost_fee, None, reason)
+                db.execute(
+                    "INSERT INTO learning_trades(ticker,setup,opened,basis,reduced) VALUES(?,?,?,?,?)",
+                    (ticker, setup, now, cost, int(reduced)))
+                self.trade(db, now, asset, ticker, side, "Buy", filled, price, cost_fee, None,
+                           reason + (" · Reduced by model" if reduced else ""))
                 return
             quantity -= 1
 
@@ -299,6 +307,8 @@ class Trader:
         else:
             db.execute("DELETE FROM positions WHERE asset=?", (asset,))
             db.execute("INSERT INTO closed(ts,asset,pnl) VALUES(?,?,?)", (now, asset, realized))
+            db.execute("UPDATE learning_trades SET closed=?,pnl=? WHERE ticker=?",
+                       (now, realized, position["ticker"]))
 
     @staticmethod
     def trade(db, now, asset, ticker, side, action, qty, price, fees, pnl, reason):

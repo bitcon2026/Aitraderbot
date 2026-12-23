@@ -40,6 +40,14 @@ This small deployment runs the scanner and dashboard in the same process. Keep R
 - Exit rules include a 10¢ stop, half-size profit-taking at a bid 11¢ above entry (before slippage), a 6¢ trailing exit once the best bid has gained 8¢, and an exit attempt in the final minute. The remaining contracts use the published final YES/NO result if they settle. Results outside YES/NO are flagged for review. A 3% UTC daily loss and an 8% high-water drawdown suspend new entries. The drawdown halt persists across restarts. Existing positions continue through normal exit rules.
 - Equity is cash plus estimated liquidating value of open positions. Price and liquidity changes can cause drawdown to exceed the entry-halt thresholds.
 
+## Learning model
+
+The model tracks after-cost outcomes for new paper positions. It groups setups by contract type, entry signal, trade side, and bid/ask spread. It uses a shrinkage estimate of net return on dollars committed. Earlier closes without these setup features stay in the portfolio history.
+
+The first fit requires at least 40 completed full-size training positions and 20 later full-size validation positions. Training excludes outcomes that were unavailable when the validation period began. To pass, the sizing rule must improve simulated average return in both halves of the validation sample, cover at least five validation positions, and improve by at least 0.5 percentage points overall. This is a counterfactual size estimate, so it cannot prove actual revised fills or results.
+
+Once validated, the model can halve the 2% budget on alternating entries in flagged setups. Full-size entries in those setups provide comparison data. The model refits on rolling outcomes and returns to shadow mode if the gate fails. Entry signals, exits and existing risk halts remain rule based.
+
 ## Performance tracking
 
 SQLite records fills and closed positions, and stores one equity snapshot per five-minute bucket. The dashboard shows rolling 90-day net change, return, drawdown, realized P&L, fees and wins. The CSV includes a stale-position count for every retained observation. The chart excludes stale marks and breaks across longer gaps. The evaluation begins with the first running service and builds forward. No historical performance is prefilled.

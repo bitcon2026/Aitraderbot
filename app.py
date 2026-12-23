@@ -14,6 +14,7 @@ from threading import Event, Lock, Thread
 from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 from waitress import serve
 
+import learner
 from engine import START, UNIT, Store, Trader
 from market import Kalshi
 
@@ -146,6 +147,9 @@ def create_app(store, password, secret, secure=True):
             watch = list(db.execute("SELECT * FROM watch ORDER BY asset"))
             fills = list(db.execute("SELECT * FROM trades ORDER BY id DESC LIMIT 30"))
             perf = performance(db, account["started"], now)
+            model = learner.load(db)
+            reduced_count = db.execute(
+                "SELECT COUNT(*) FROM learning_trades WHERE reduced=1").fetchone()[0]
         status = "Running"
         if not account["heartbeat"] or now - account["heartbeat"] > 120:
             status = "Awaiting feed" if not account["heartbeat"] else "Worker delayed"
@@ -154,7 +158,8 @@ def create_app(store, password, secret, secure=True):
         elif any(now - row["mark_at"] > 90 for row in portfolio):
             status = "Exposure data delayed"
         return render_template("dashboard.html", account=account, positions=portfolio,
-                               watch=watch, fills=fills, perf=perf, status=status)
+                               watch=watch, fills=fills, perf=perf, status=status,
+                               model=model, reduced_count=reduced_count)
 
     @app.get("/performance.csv")
     def export():
