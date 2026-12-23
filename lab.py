@@ -5,12 +5,14 @@ from pathlib import Path
 from time import time
 
 from engine import Store, Trader, signal
+from market import INDEX_SERIES
 
 EXPERIMENTS = {
     "hybrid": ("Hybrid benchmark", None),
     "momentum": ("Momentum only", "Momentum"),
     "reversal": ("Mean reversion only", "Mean reversion"),
 }
+INDEX_ACCOUNT = "stock-index-hybrid"
 MAX_EXTRA_MARKS = 2
 
 
@@ -38,12 +40,30 @@ class StrategyLab:
             for name, (_, regime) in EXPERIMENTS.items()
         ]
         self.pending = deque()
+        self.indices = Trader(Store(lab_path(primary.store.path, INDEX_ACCOUNT)), self.feed,
+                              learning=False, assets=INDEX_SERIES)
+        self.index_rotation = deque(INDEX_SERIES)
 
     def tick(self):
         primary_open = self.primary.open_markets()
         shared = self.feed.collect(primary_open)
         self.primary.record_cycle(shared, int(time()))
         self.run_experiments(shared, primary_open)
+        try:
+            self.run_index_experiment()
+        except Exception:
+            logging.exception("Stock-index experiment cycle failed")
+
+    def run_index_experiment(self):
+        # Rotate one index per cycle and share the existing request cooldown.
+        asset = self.index_rotation[0]
+        self.index_rotation.rotate(-1)
+        opened = self.indices.open_markets()
+        try:
+            observation = self.feed.observe(asset, opened.get(asset), time(), max_watch=1)
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            observation = [], [exc]
+        self.indices.record_cycle({asset: observation}, int(time()))
 
     def run_experiments(self, shared, primary_open):
         positions = [trader.open_markets() for trader in self.experiments]

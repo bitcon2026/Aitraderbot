@@ -16,7 +16,7 @@ from flask import Flask, Response, abort, redirect, render_template, request, se
 from waitress import serve
 
 import learner
-from lab import EXPERIMENTS, StrategyLab, lab_path
+from lab import EXPERIMENTS, INDEX_ACCOUNT, StrategyLab, lab_path
 from engine import START, UNIT, Store, Trader
 from market import Kalshi
 
@@ -55,9 +55,9 @@ def performance(db, started, now):
                 fees=fills["fees"], realized=fills["realized"], marks=marks)
 
 
-def lab_results(main_path, now):
+def lab_results(main_path, now, experiments=EXPERIMENTS):
     results = []
-    for name, (label, _) in EXPERIMENTS.items():
+    for name, (label, _) in experiments.items():
         path = lab_path(main_path, name)
         if not path.is_file():
             continue
@@ -70,7 +70,8 @@ def lab_results(main_path, now):
                 results.append(dict(label=label, report=report, halted=account["halted"],
                                     daily_halt=account["day_halt"],
                                     delayed=now - account["heartbeat"] > 120,
-                                    started=account["started"]))
+                                    started=account["started"],
+                                    watch=list(db.execute("SELECT * FROM watch ORDER BY asset"))))
         except sqlite3.Error:
             logging.exception("Could not read strategy experiment: %s", name)
     return results
@@ -183,7 +184,9 @@ def create_app(store, password, secret, secure=True):
         return render_template("dashboard.html", account=account, positions=portfolio,
                                watch=watch, fills=fills, perf=perf, status=status,
                                model=model, reduced_count=reduced_count,
-                               experiments=lab_results(store.path, now))
+                               experiments=lab_results(store.path, now),
+                               indices=lab_results(store.path, now,
+                                                   {INDEX_ACCOUNT: ("Stock-index hybrid", None)}))
 
     @app.get("/performance.csv")
     def export():

@@ -118,11 +118,12 @@ class Store:
 
 
 class Trader:
-    def __init__(self, store, feed, *, entry_rule=signal, learning=True):
+    def __init__(self, store, feed, *, entry_rule=signal, learning=True, assets=SERIES):
         self.store = store
         self.feed = feed
         self.entry_rule = entry_rule
         self.learning = learning
+        self.assets = tuple(assets)
         self.history = {}
 
     def open_markets(self):
@@ -140,8 +141,10 @@ class Trader:
     def apply(self, db, observations, now):
         positions = {row["asset"]: row for row in db.execute("SELECT * FROM positions")}
         candidates = []
-        for asset in SERIES:
-            rows, errors = observations.get(asset, ([], []))
+        for asset in self.assets:
+            if asset not in observations:
+                continue
+            rows, errors = observations[asset]
             position = positions.get(asset)
             ticker = position["ticker"] if position else None
             status = "Feed unavailable" if errors else "No eligible market"

@@ -54,6 +54,10 @@ Three concurrent forward experiments test a hybrid benchmark, momentum-only entr
 
 The dashboard compares equity, fee-adjusted P&L, closed trades, wins and drawdown. For a new strategy or materially changed rule, add a new versioned entry to `EXPERIMENTS` in `lab.py` with a new ledger key so its results start independently. Compare against a concurrent hybrid cohort before promoting a variant.
 
+## Stock-index experiment
+
+The Stock-index hybrid account starts with a separate $1,000 paper balance and records S&P 500 and Nasdaq-100 Kalshi binary prediction contracts. The S&P 500 watchlist uses the 15-minute, hourly and daily close series. The Nasdaq-100 uses the 15-minute and hourly series. The worker rotates index scans after the crypto scan, watches at most one candidate per index per turn, and shares the public feed cooldown. It uses the hybrid entry rules with the same position cap, exits, fee model and drawdown limits as the other experiments. It does not place orders, simulate index futures, or buy ETFs. Market openings and liquidity determine when it can place paper trades.
+
 ## Performance tracking
 
 SQLite records fills and closed positions, and stores one equity snapshot per five-minute bucket. The dashboard shows rolling 90-day net change, return, drawdown, realized P&L, fees and wins. The CSV includes a stale-position count for every retained observation. The chart excludes stale marks and breaks across longer gaps. The evaluation begins with the first running service and builds forward. No historical performance is prefilled.

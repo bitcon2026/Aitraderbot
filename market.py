@@ -16,6 +16,11 @@ SERIES = {
     for asset in ("BTC", "ETH", "SOL", "XRP", "DOGE")
 }
 SERIES["AVAX"] = ("KXAVAXD",)
+INDEX_SERIES = {
+    "SPX": ("KXINX15M", "KXINXU", "KXINXAB"),
+    "NDX": ("KXNDQ15M", "NASDAQ100I"),
+}
+ASSET_SERIES = SERIES | INDEX_SERIES
 MAX_WATCH = 3
 BASE = "https://external-api.kalshi.com/trade-api/v2"
 ONE = Decimal(1)
@@ -155,7 +160,7 @@ class Kalshi:
             self.discovery[series] = now + (45 if markets else 75), markets
         return [item for item in markets if timestamp(item["close_time"]) - now >= 180]
 
-    def observe(self, asset, opened, now):
+    def observe(self, asset, opened, now, *, max_watch=MAX_WATCH):
         if opened:
             item = self.market(opened)
             if item.get("result") or item["status"] not in ACTIVE or timestamp(item["close_time"]) <= time():
@@ -164,7 +169,7 @@ class Kalshi:
             return [(item, self.book(opened), self.cached_fee(series, now))], []
 
         observations, errors = [], []
-        for series in SERIES[asset]:
+        for series in ASSET_SERIES[asset]:
             try:
                 items = self.watchlist(series, now)
                 if not items:
@@ -173,13 +178,13 @@ class Kalshi:
             except (OSError, ValueError, KeyError, RuntimeError) as exc:
                 errors.append(exc)
                 continue
-            for item in items[:MAX_WATCH - len(observations)]:
+            for item in items[:max_watch - len(observations)]:
                 try:
                     observations.append((item, self.book(item["ticker"]), multiplier))
                 except (OSError, ValueError, KeyError, RuntimeError) as exc:
                     errors.append(exc)
                     break
-            if len(observations) >= MAX_WATCH:
+            if len(observations) >= max_watch:
                 break
         return observations, errors
 
