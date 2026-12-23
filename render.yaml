@@ -1,0 +1,21 @@
+# Applying this Blueprint provisions paid resources. Review the estimate first.
+services:
+  - type: web
+    name: onyx-ai-trader-v1
+    runtime: python
+    plan: 0.5c-512mb
+    numInstances: 1
+    buildCommand: python -m zipfile -e ONYX_AI_Trader_V1_Render.zip .deploy && cd .deploy && pip install -r requirements.txt && python -m unittest discover -s tests -v
+    startCommand: cd .deploy && python app.py
+    healthCheckPath: /healthz
+    disk:
+      name: onyx-paper-ledger
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: ONYX_DB
+        value: /var/data/onyx.sqlite
+      - key: ONYX_SESSION_KEY
+        generateValue: true
+      - key: ONYX_PASSWORD
+        generateValue: true
