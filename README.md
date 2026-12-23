@@ -56,7 +56,7 @@ The dashboard compares equity, fee-adjusted P&L, closed trades, wins and drawdow
 
 ## Stock-index experiment
 
-The Stock-index hybrid account starts with a separate $1,000 paper balance and records S&P 500 and Nasdaq-100 Kalshi binary prediction contracts. The S&P 500 watchlist uses the 15-minute, hourly and daily close series. The Nasdaq-100 uses the 15-minute and hourly series. The worker rotates index scans after the crypto scan, watches at most one candidate per index per turn, and shares the public feed cooldown. It uses the hybrid entry rules with the same position cap, exits, fee model and drawdown limits as the other experiments. It does not place orders, simulate index futures, or buy ETFs. Market openings and liquidity determine when it can place paper trades.
+The Stock-index hybrid account starts with a separate $1,000 paper balance and records S&P 500 and Nasdaq-100 Kalshi binary prediction contracts. The S&P 500 watchlist uses the 15-minute, hourly and daily close series. The Nasdaq-100 uses the 15-minute and hourly series. The worker alternates the index it scans, gives open crypto positions priority, watches at most one candidate per index per turn, and shares the public feed cooldown. It uses the hybrid entry rules with the same position cap, exits, fee model and drawdown limits as the other experiments. It does not place orders, simulate index futures, or buy ETFs. Market openings and liquidity determine when it can place paper trades.
 
 ## Performance tracking
 

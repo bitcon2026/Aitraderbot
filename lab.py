@@ -46,9 +46,15 @@ class StrategyLab:
 
     def tick(self):
         primary_open = self.primary.open_markets()
+        if not primary_open:
+            self.safe_index_cycle()
         shared = self.feed.collect(primary_open)
         self.primary.record_cycle(shared, int(time()))
+        if primary_open:
+            self.safe_index_cycle()
         self.run_experiments(shared, primary_open)
+
+    def safe_index_cycle(self):
         try:
             self.run_index_experiment()
         except Exception:
