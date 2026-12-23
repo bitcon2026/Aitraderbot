@@ -48,6 +48,12 @@ The first fit requires at least 40 completed full-size training positions and 20
 
 Once validated, the model can halve the 2% budget on alternating entries in flagged setups. Full-size entries in those setups provide comparison data. The model refits on rolling outcomes and returns to shadow mode if the gate fails. Entry signals, exits and existing risk halts remain rule based.
 
+## Strategy lab
+
+Three concurrent forward experiments test a hybrid benchmark, momentum-only entries, and mean-reversion-only entries. Each starts with $1,000 and uses its own persistent SQLite ledger on the same disk. They use the same simulated fees, exit rules and position caps, with no learned size changes in the experiments. They share the main scanner’s candidate quotes and obtain a bounded number of extra marks for experimental positions. The labs can miss quotes during feed outages or when the primary worker is focused on exits. They do not automatically replace or fund the primary strategy.
+
+The dashboard compares equity, fee-adjusted P&L, closed trades, wins and drawdown. For a new strategy or materially changed rule, add a new versioned entry to `EXPERIMENTS` in `lab.py` with a new ledger key so its results start independently. Compare against a concurrent hybrid cohort before promoting a variant.
+
 ## Performance tracking
 
 SQLite records fills and closed positions, and stores one equity snapshot per five-minute bucket. The dashboard shows rolling 90-day net change, return, drawdown, realized P&L, fees and wins. The CSV includes a stale-position count for every retained observation. The chart excludes stale marks and breaks across longer gaps. The evaluation begins with the first running service and builds forward. No historical performance is prefilled.

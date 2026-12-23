@@ -118,18 +118,24 @@ class Store:
 
 
 class Trader:
-    def __init__(self, store, feed):
+    def __init__(self, store, feed, *, entry_rule=signal, learning=True):
         self.store = store
         self.feed = feed
+        self.entry_rule = entry_rule
+        self.learning = learning
         self.history = {}
 
-    def tick(self):
+    def open_markets(self):
         with closing(self.store.connect()) as db:
-            opened = {row["asset"]: row["ticker"] for row in db.execute("SELECT * FROM positions")}
-        observations = self.feed.collect(opened)
-        now = int(time())
+            return {row["asset"]: row["ticker"] for row in db.execute("SELECT * FROM positions")}
+
+    def record_cycle(self, observations, now):
         with self.store.transaction() as db:
             self.apply(db, observations, now)
+
+    def tick(self):
+        observations = self.feed.collect(self.open_markets())
+        self.record_cycle(observations, int(time()))
 
     def apply(self, db, observations, now):
         positions = {row["asset"]: row for row in db.execute("SELECT * FROM positions")}
@@ -154,7 +160,7 @@ class Trader:
                         if now - history[0] <= 120}
         blocked, stale = self.risk(db, now)
         if candidates and not blocked and not stale:
-            model = learner.load(db)
+            model = learner.load(db) if self.learning else None
             for candidate in candidates:
                 self.enter(db, *candidate, self.store.equity(db), now, model)
             self.risk(db, now)
@@ -192,7 +198,7 @@ class Trader:
             prices = []
         prices = (prices + [midpoint])[-12:]
         self.history[ticker] = now, prices
-        setup = signal(prices)
+        setup = self.entry_rule(prices)
         if setup and close - now >= 180:
             candidates.append((asset, ticker, book, multiplier, *setup))
         return "Signal ready" if setup else "Watching" if len(prices) >= 8 else "Gathering quotes"
@@ -245,9 +251,10 @@ class Trader:
                 db.execute("INSERT INTO positions VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                            (asset, ticker, side, filled, cost, price, price, mark, now,
                             filled // 2, 0, now))
-                db.execute(
-                    "INSERT INTO learning_trades(ticker,setup,opened,basis,reduced) VALUES(?,?,?,?,?)",
-                    (ticker, setup, now, cost, int(reduced)))
+                if self.learning:
+                    db.execute(
+                        "INSERT INTO learning_trades(ticker,setup,opened,basis,reduced) VALUES(?,?,?,?,?)",
+                        (ticker, setup, now, cost, int(reduced)))
                 self.trade(db, now, asset, ticker, side, "Buy", filled, price, cost_fee, None,
                            reason + (" · Reduced by model" if reduced else ""))
                 return
