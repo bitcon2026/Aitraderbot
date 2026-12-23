@@ -121,13 +121,11 @@ class Trader:
         self.store = store
         self.feed = feed
         self.history = {}
-        self.tracked = {}
-        self.multipliers = {}
 
     def tick(self):
         with closing(self.store.connect()) as db:
             opened = {row["asset"]: row["ticker"] for row in db.execute("SELECT * FROM positions")}
-        observations = self.feed.collect(self.tracked, opened, self.multipliers)
+        observations = self.feed.collect(opened)
         now = int(time())
         with self.store.transaction() as db:
             self.apply(db, observations, now)
@@ -136,27 +134,23 @@ class Trader:
         positions = {row["asset"]: row for row in db.execute("SELECT * FROM positions")}
         candidates = []
         for asset in SERIES:
-            observation = observations.get(asset)
-            ticker = positions[asset]["ticker"] if asset in positions else None
-            if isinstance(observation, Exception) or observation is None:
-                status = "Feed unavailable"
-                self.history.pop(asset, None)
-                if isinstance(observation, Exception):
-                    logging.warning("%s feed: %s", asset, observation)
-            else:
-                item, book, multiplier = observation
-                self.multipliers[asset] = multiplier
-                ticker = item["ticker"] if item else ticker
-                status = "No eligible market"
-                if item:
-                    status = self.observe(db, asset, item, book, multiplier, positions.get(asset),
-                                          candidates, now)
-                else:
-                    self.tracked.pop(asset, None)
-                    self.history.pop(asset, None)
+            rows, errors = observations.get(asset, ([], []))
+            position = positions.get(asset)
+            ticker = position["ticker"] if position else None
+            status = "Feed unavailable" if errors else "No eligible market"
+            for error in errors:
+                logging.warning("%s feed: %s", asset, error)
+            for index, (item, book, multiplier) in enumerate(rows):
+                result = self.observe(db, asset, item, book, multiplier, position, candidates, now)
+                if index == 0 or result == "Signal ready" and status != "Signal ready":
+                    ticker, status = item["ticker"], result
+            if len(rows) > 1:
+                status = f"{status} · {len(rows)} contracts"
             db.execute("INSERT INTO watch VALUES(?,?,?,?) ON CONFLICT(asset) DO UPDATE SET"
                        " ticker=excluded.ticker,status=excluded.status,seen=excluded.seen",
                        (asset, ticker, status, now))
+        self.history = {ticker: history for ticker, history in self.history.items()
+                        if now - history[0] <= 120}
         blocked, stale = self.risk(db, now)
         if not blocked and not stale:
             for candidate in candidates:
@@ -170,7 +164,6 @@ class Trader:
 
     def observe(self, db, asset, item, book, multiplier, position, candidates, now):
         ticker = item["ticker"]
-        self.tracked[asset] = ticker
         close = timestamp(item["close_time"])
         result = item.get("result")
         if position and position["ticker"] == ticker:
@@ -181,7 +174,7 @@ class Trader:
             if result:
                 return "Awaiting final result" if result in {"yes", "no"} else "Manual settlement review"
         if book is None or close <= now or item["status"] not in ACTIVE:
-            self.history.pop(asset, None)
+            self.history.pop(ticker, None)
             return "Awaiting settlement" if position else "Market closed"
         if not 0 <= now - int(book.received) <= MAX_BOOK_AGE:
             return "Quote delayed"
@@ -189,14 +182,14 @@ class Trader:
             self.manage(db, position, book, multiplier, close, now)
             return "Monitoring position" if book.bids(position["side"]) else "No exit liquidity"
         if not book.yes or not book.no or not 0 < spread(book) <= Decimal(".08"):
-            self.history.pop(asset, None)
+            self.history.pop(ticker, None)
             return "Spread or liquidity filter"
         midpoint = float((book.yes[0][0] + 1 - book.no[0][0]) / 2)
-        old_ticker, last_quote, prices = self.history.get(asset, ("", 0, []))
-        if old_ticker != ticker or now - last_quote > 120:
+        last_quote, prices = self.history.get(ticker, (0, []))
+        if now - last_quote > 120:
             prices = []
         prices = (prices + [midpoint])[-12:]
-        self.history[asset] = ticker, now, prices
+        self.history[ticker] = now, prices
         setup = signal(prices)
         if setup and close - now >= 180:
             candidates.append((asset, ticker, book, multiplier, *setup))
@@ -225,6 +218,8 @@ class Trader:
 
     def enter(self, db, asset, ticker, book, multiplier, side, reason, equity, now):
         cash = db.execute("SELECT cash FROM account").fetchone()["cash"]
+        if db.execute("SELECT 1 FROM positions WHERE asset=?", (asset,)).fetchone():
+            return
         if db.execute("SELECT COUNT(*) FROM positions").fetchone()[0] >= MAX_POSITIONS:
             return
         if db.execute("SELECT 1 FROM trades WHERE ticker=? AND action='Buy'", (ticker,)).fetchone():

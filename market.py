@@ -11,8 +11,12 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-SERIES = {asset: f"KX{asset}15M" for asset in ("BTC", "ETH", "SOL", "XRP", "DOGE")}
-SERIES["AVAX"] = "KXAVAXD"
+SERIES = {
+    asset: (f"KX{asset}15M", f"KX{asset}D")
+    for asset in ("BTC", "ETH", "SOL", "XRP", "DOGE")
+}
+SERIES["AVAX"] = ("KXAVAXD",)
+MAX_WATCH = 3
 BASE = "https://external-api.kalshi.com/trade-api/v2"
 ONE = Decimal(1)
 SLIPPAGE = Decimal(".01")
@@ -59,8 +63,8 @@ class Kalshi:
         self.rate_lock = Lock()
         self.next_request = 0.0
         self.backoff_until = 0.0
-        self.fee_checked = {}
-        self.empty_until = {}
+        self.fees = {}
+        self.discovery = {}
 
     def get(self, endpoint, **query):
         url = BASE + endpoint
@@ -128,7 +132,7 @@ class Kalshi:
                 if now + 180 <= close <= now + 36 * 3600:
                     bid = Decimal(item.get("yes_bid_dollars") or "0")
                     ask = Decimal(item.get("yes_ask_dollars") or "0")
-                    if Decimal(".10") <= bid < ask <= Decimal(".90"):
+                    if Decimal(".10") <= bid < ask <= Decimal(".90") and ask - bid <= Decimal(".08"):
                         candidates.append((close, ask - bid, abs((ask + bid) / 2 - Decimal(".5")),
                                            item["ticker"], item))
             cursor = response.get("cursor")
@@ -137,52 +141,59 @@ class Kalshi:
         # Start with the nearest expiry and favor tighter, more central strikes.
         return [item[-1] for item in sorted(candidates, key=lambda row: row[:4])[:4]]
 
-    def observe(self, asset, tracked, opened, now, multiplier):
-        series = SERIES[asset]
-        if multiplier is None or now - self.fee_checked.get(asset, 0) >= 3600:
+    def cached_fee(self, series, now):
+        expiry, multiplier = self.fees.get(series, (0, None))
+        if now >= expiry:
             multiplier = self.fee_multiplier(series)
-            self.fee_checked[asset] = now
-        if opened:
-            ticker = opened
-        else:
-            ticker = tracked
-        if ticker:
-            item = self.market(ticker)
-            close = timestamp(item["close_time"])
-            if opened:
-                if item.get("result") or item["status"] not in ACTIVE or close <= time():
-                    return item, None, multiplier
-                return item, self.book(ticker), multiplier
-            if item["status"] in ACTIVE and close - now >= 180:
-                book = self.book(ticker)
-                if book.yes and book.no and spread(book) <= Decimal(".12"):
-                    return item, book, multiplier
-        if now < self.empty_until.get(asset, 0):
-            return None, None, multiplier
-        candidates = self.discover(series, now)
-        if not candidates:
-            self.empty_until[asset] = now + (240 if asset == "AVAX" else 30)
-        for item in candidates:
-            ticker = item["ticker"]
-            if item["status"] not in ACTIVE or timestamp(item["close_time"]) - time() < 180:
-                continue
-            book = self.book(ticker)
-            if book.yes and book.no and 0 < spread(book) <= Decimal(".08"):
-                return item, book, multiplier
-        return None, None, multiplier
+            self.fees[series] = now + 3600, multiplier
+        return multiplier
 
-    def collect(self, tracked, opened, multipliers):
+    def watchlist(self, series, now):
+        expiry, markets = self.discovery.get(series, (0, []))
+        if now >= expiry:
+            markets = self.discover(series, now)
+            self.discovery[series] = now + (45 if markets else 75), markets
+        return [item for item in markets if timestamp(item["close_time"]) - now >= 180]
+
+    def observe(self, asset, opened, now):
+        if opened:
+            item = self.market(opened)
+            if item.get("result") or item["status"] not in ACTIVE or timestamp(item["close_time"]) <= time():
+                return [(item, None, Decimal(0))], []
+            series = opened.split("-", 1)[0]
+            return [(item, self.book(opened), self.cached_fee(series, now))], []
+
+        observations, errors = [], []
+        for series in SERIES[asset]:
+            try:
+                items = self.watchlist(series, now)
+                if not items:
+                    continue
+                multiplier = self.cached_fee(series, now)
+            except (OSError, ValueError, KeyError, RuntimeError) as exc:
+                errors.append(exc)
+                continue
+            for item in items[:MAX_WATCH - len(observations)]:
+                try:
+                    observations.append((item, self.book(item["ticker"]), multiplier))
+                except (OSError, ValueError, KeyError, RuntimeError) as exc:
+                    errors.append(exc)
+                    break
+            if len(observations) >= MAX_WATCH:
+                break
+        return observations, errors
+
+    def collect(self, opened):
         now = time()
         with ThreadPoolExecutor(max_workers=len(SERIES)) as pool:
-            requests = {asset: pool.submit(self.observe, asset, tracked.get(asset),
-                                            opened.get(asset), now, multipliers.get(asset))
+            requests = {asset: pool.submit(self.observe, asset, opened.get(asset), now)
                         for asset in SERIES}
             results = {}
             for asset, request in requests.items():
                 try:
                     results[asset] = request.result()
                 except Exception as exc:
-                    results[asset] = exc
+                    results[asset] = [], [exc]
         return results
 
 
